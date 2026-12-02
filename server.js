@@ -169,6 +169,44 @@ app.post('/api/login', loginLimiter, async (req, res) => {
   setCookie(res, token, remember ? SESSION_ABS_DAYS * 864e5 : 864e5);
   res.json({ ok: true });
 });
+app.post('/api/password', auth, async (req, res) => {
+  try {
+    const { current, next } = req.body || {};
+    if (!current || !next) return res.status(400).json({ error: 'Hiányzó adat' });
+    if (String(next).length < 8) return res.status(400).json({ error: 'Az új jelszó legalább 8 karakter legyen' });
+    const user = await db.collection('users').findOne({ username: req.user.username });
+    if (!user || !(await bcrypt.compare(String(current), user.passwordHash))) {
+      return res.status(400).json({ error: 'A jelenlegi jelszó hibás' });
+    }
+    const hash = await bcrypt.hash(String(next), 12);
+    await db.collection('users').updateOne({ _id: user._id }, { $set: { passwordHash: hash } });
+    res.json({ ok: true });
+  } catch (e) {
+    console.error('Jelszó módosítás hiba:', e);
+    res.status(500).json({ error: 'Szerverhiba' });
+  }
+});
+
+app.post('/api/forgot', async (req, res) => {
+  try {
+    const { username } = req.body || {};
+    const user = await db.collection('users').findOne({ username: String(username || '').trim() });
+    if (user) {
+      const token = crypto.randomBytes(32).toString('hex');
+      await db.collection('resets').insertOne({
+        token, userId: user._id, expires: new Date(Date.now() + 3600000), used: false
+      });
+      const link = `${process.env.PUBLIC_URL || ''}/#/reset/${token}`;
+      await sendMail(process.env.ADMIN_EMAIL, 'Jelszó visszaállítás', `A visszaállító hivatkozás: ${link}`);
+      console.log('Visszaállító hivatkozás elküldve:', link);
+    }
+    res.json({ ok: true, message: 'Ha létezik ilyen felhasználó, elküldtük a hivatkozást.' });
+  } catch (e) {
+    console.error('Emlékeztető hiba:', e);
+    res.json({ ok: true });
+  }
+});
+
 app.post('/api/logout', (req, res) => { setCookie(res, '', 0); res.json({ ok: true }); });
 
 // ---------- jelszó-emlékeztető ----------
