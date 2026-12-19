@@ -59,7 +59,7 @@ let db, col;
   await col.createIndex({ kind: 1, time: 1 });
   await db.collection('settings').createIndex({ _id: 1 });
   await db.collection('users').createIndex({ username: 1 }, { unique: true });
-  await db.collection('resets').createIndex({ tokenHash: 1 }, { unique: true });
+  await db.collection('resets').createIndex({ tokenHash: 1 }, { unique: true, sparse: true });
   await db.collection('resets').createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   const idx = await col.indexes().catch(() => []);
   if (!idx.some(i => i.key && i.key.textIndexVersion)) {
