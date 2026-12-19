@@ -8,7 +8,7 @@
     SESSION_SECRET – hosszú véletlen szöveg (ajánlott, ha nincs, generálódik)
     ADMIN_USER    – admin felhasználónév (alap: admin)
     ADMIN_PASSWORD – az admin jelszava (alap: admin123 – azonnal cseréld!)
-    ADMIN_EMAIL   – a jelszó-emlékeztető címzettje (alap: citytaxifehervar@cititaxfehervar.hu)
+    ADMIN_EMAIL   – a jelszó-emlékeztető címzettje (alap: citytaxi417@gmail.com)
     BREVO_API_KEY – Brevo API kulcs (ha nincs, a levelek csak naplóba kerülnek)
     MAIL_FROM     – feladó e-mail (Brevo-ban hitelesített cím)
     TRUST_PROXY   – állítsd 1-re, ha proxy mögött fut (Render: 1)
@@ -26,7 +26,7 @@ const DB_NAME = process.env.DB_NAME || 'taxi_rendelesek';
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_IDLE_MIN = Number(process.env.SESSION_IDLE_MIN || 120); // inaktivitás után kijelentkezés
 const SESSION_ABS_DAYS = Number(process.env.SESSION_ABS_DAYS || 30);   // "emlékezz rám" felső korlát
-const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'citytaxifehervar@cititaxfehervar.hu';
+const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'citytaxi417@gmail.com';
 const IS_PROD = !!process.env.RENDER || process.env.NODE_ENV === 'production';
 
 if (!URI) { console.error('HIBA: hiányzik a MONGODB_URI környezeti változó.'); process.exit(1); }
@@ -241,7 +241,7 @@ app.post('/api/forgot', forgotLimiter, async (req, res) => {
         const base = (process.env.PUBLIC_URL || (req.protocol + '://' + req.get('host'))).replace(/\/+$/, '');
         const link = base + '/#/reset/' + token;
         await sendMail(
-          user.email || ADMIN_EMAIL,
+          user.admin ? ADMIN_EMAIL : (user.email || ADMIN_EMAIL),
           'Jelszó visszaállítás – Taxi rendelések',
           'Kedves ' + (user.name || user.username) + '!\n\n' +
           'Új jelszó beállításához nyissa meg ezt a hivatkozást (1 óráig érvényes):\n' +
