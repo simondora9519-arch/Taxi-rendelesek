@@ -59,7 +59,7 @@ let db, col;
   await col.createIndex({ kind: 1, time: 1 });
   await db.collection('settings').createIndex({ _id: 1 });
   await db.collection('users').createIndex({ username: 1 }, { unique: true });
-  await db.collection('resets').createIndex({ tokenHash: 1 }, { unique: true, sparse: true });
+  await db.collection('resets').createIndex({ tokenHash: 1 }, { unique: true });
   await db.collection('resets').createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
   const idx = await col.indexes().catch(() => []);
   if (!idx.some(i => i.key && i.key.textIndexVersion)) {
@@ -189,7 +189,11 @@ app.post('/api/password', auth, async (req, res) => {
   }
 });
 
-// ---------- e-mail küldés ----------
+app.post('/api/logout', (req, res) => { setCookie(res, '', 0); res.json({ ok: true }); });
+
+// ---------- jelszó-visszaállítás: egyetlen, MongoDB-alapú megoldás ----------
+const forgotLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false });
+
 async function sendMail(to, subject, text) {
   const key = process.env.BREVO_API_KEY;
   if (!key) {
@@ -204,16 +208,12 @@ async function sendMail(to, subject, text) {
       to: [{ email: to }], subject, textContent: text
     })
   });
-  if (!r.ok) console.error('Brevo hiba:', r.status, await r.text());
+  if (!r.ok) {
+    const details = await r.text();
+    console.error('Brevo hiba:', r.status, details);
+    throw new Error('A Brevo nem fogadta el az e-mailt (' + r.status + ').');
+  }
 }
-
-// ---------- jelszó-visszaállítás (egységesen MongoDB-ben tárolt tokenekkel) ----------
-const forgotLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000,
-  limit: 5,
-  standardHeaders: true,
-  legacyHeaders: false
-});
 
 app.post('/api/forgot', forgotLimiter, async (req, res) => {
   try {
@@ -229,7 +229,7 @@ app.post('/api/forgot', forgotLimiter, async (req, res) => {
         const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
         const resets = db.collection('resets');
 
-        // Egyszerre csak a legutóbb kért visszaállító link legyen érvényes.
+        // A korábban kiadott, fel nem használt linkeket érvénytelenítjük.
         await resets.deleteMany({ userId: user._id });
         await resets.insertOne({
           tokenHash,
@@ -238,12 +238,10 @@ app.post('/api/forgot', forgotLimiter, async (req, res) => {
           createdAt: new Date()
         });
 
-        const base = (process.env.PUBLIC_URL || (req.protocol + '://' + req.get('host'))).replace(/\/$/, '');
+        const base = (process.env.PUBLIC_URL || (req.protocol + '://' + req.get('host'))).replace(/\/+$/, '');
         const link = base + '/#/reset/' + token;
-        const to = user.email || ADMIN_EMAIL;
-
         await sendMail(
-          to,
+          user.email || ADMIN_EMAIL,
           'Jelszó visszaállítás – Taxi rendelések',
           'Kedves ' + (user.name || user.username) + '!\n\n' +
           'Új jelszó beállításához nyissa meg ezt a hivatkozást (1 óráig érvényes):\n' +
@@ -253,12 +251,13 @@ app.post('/api/forgot', forgotLimiter, async (req, res) => {
       }
     }
 
+    // Nem áruljuk el, hogy a megadott felhasználónév létezik-e.
     res.json({
       ok: true,
       message: 'Ha létezik ilyen felhasználó, elküldtük a visszaállítási hivatkozást a regisztrált e-mail-címére.'
     });
   } catch (e) {
-    console.error('Emlékeztető hiba:', e);
+    console.error('Jelszó-emlékeztető hiba:', e);
     res.status(500).json({ error: 'A visszaállító e-mail küldése nem sikerült.' });
   }
 });
@@ -272,20 +271,19 @@ app.post('/api/reset', async (req, res) => {
       return res.status(400).json({ error: 'A hivatkozás lejárt vagy érvénytelen.' });
     }
     if (password.length < 8) {
-      return res.status(400).json({ error: 'A jelszó legalább 8 karakter legyen.' });
+      return res.status(400).json({ error: 'Az új jelszó legalább 8 karakter legyen.' });
     }
 
     const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
-    const resetResult = await db.collection('resets').findOneAndDelete({
+    const deleted = await db.collection('resets').findOneAndDelete({
       tokenHash,
       expires: { $gt: new Date() }
     });
-    // MongoDB driver 6 közvetlenül a dokumentumot adja vissza,
-    // régebbi verziókban a dokumentum a value mezőben található.
-    const reset = resetResult?.value ?? resetResult;
+    // MongoDB Node driver 5.x és 6.x eltérő visszatérési formájának kezelése.
+    const reset = deleted && (deleted.value || deleted);
 
     if (!reset || !reset.userId) {
-      return res.status(400).json({ error: 'A hivatkozás lejárt vagy érvénytelen.' });
+      return res.status(400).json({ error: 'A hivatkozás lejárt vagy már felhasználták.' });
     }
 
     const result = await db.collection('users').updateOne(
