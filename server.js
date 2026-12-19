@@ -358,7 +358,7 @@ function cleanFields(f) {
   return {
     time: g('time', 5), from: g('from'), to: g('to'), stops: g('stops'),
     passengers: g('passengers'), payment: g('payment', 40), note: g('note', 600),
-    driver: g('driver', 60), colorId: g('colorId', 60),
+    driver: g('driver', 60), driverInstead: g('driverInstead', 60), colorId: g('colorId', 60),
     company: g('company', 200), orderedBy: g('orderedBy', 120), orderedOn: g('orderedOn', 10)
   };
 }
@@ -416,6 +416,10 @@ api.put('/items/:id', async (req, res) => {
   const old = await col.findOne({ id: req.params.id });
   if (!old) return res.status(404).json({ error: 'Nem található' });
   const doc = old.kind === 'note' ? cleanNote(b) : cleanOrder(b);
+  // A régi, még gyorsítótárazott frontend nem küldi az új mezőt.
+  if (old.kind === 'order' && !Object.prototype.hasOwnProperty.call(b.fields || {}, 'driverInstead')) {
+    doc.fields.driverInstead = cleanFields(old.fields).driverInstead;
+  }
   doc.id = old.id; doc.kind = old.kind;
   doc.createdBy = old.createdBy; doc.createdAt = old.createdAt;
   doc.updatedBy = req.user.name; doc.updatedAt = huNow();
@@ -436,10 +440,18 @@ api.get('/search', async (req, res) => {
   if (from && DATE_RE.test(from)) date.$gte = from;
   if (to && DATE_RE.test(to)) date.$lte = to;
   const f = {};
-  if (q) f.$text = { $search: q };
+  // A tx30 / TX 30 keresés a tényleges és a helyettesített taxit is megtalálja.
+  // Pontos számra illesztünk: a tx30 például nem találja meg a tx300-at.
+  const taxi = q.match(/^tx\s*(\d+)$/i);
+  const textSearch = !!q && !taxi;
+  if (taxi) {
+    const re = new RegExp('^\\s*(?:tx\\s*)?' + taxi[1] + '\\s*$', 'i');
+    f.kind = 'order';
+    f.$or = [{ 'fields.driver.value': re }, { 'fields.driverInstead.value': re }];
+  } else if (textSearch) f.$text = { $search: q };
   if (Object.keys(date).length) f.date = date;
-  const out = await col.find(f, q ? { score: { $meta: 'textScore' } } : {})
-    .sort(q ? { score: { $meta: 'textScore' }, time: 1 } : { time: 1 })
+  const out = await col.find(f, textSearch ? { score: { $meta: 'textScore' } } : {})
+    .sort(textSearch ? { score: { $meta: 'textScore' }, time: 1 } : { date: 1, time: 1 })
     .limit(300).toArray();
   out.sort((a, b) => a.date === b.date ? String(a.time || '').localeCompare(String(b.time || '')) : a.date.localeCompare(b.date));
   res.json(out);
